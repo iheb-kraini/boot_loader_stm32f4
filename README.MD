@@ -87,11 +87,6 @@ With the bootloader in flash mode, in Tera Term: **File > Transfer > XMODEM > Se
 
 Reset the board. The bootloader verifies the signature and jumps to the app.
 
-## Renode notes
-
-- `machine Reset` starts the CPU at address `0x0`, where nothing is mapped. Add a `reset` macro to the `.resc` that runs `sysbus LoadELF` for the bootloader (this leaves the app region untouched), or set the CPU's vector table offset to `0x08000000`.
-- The warning about `FLASH_CR` `PSIZE` is harmless: the Renode flash model doesn't implement that field.
-- Renode does not simulate write/read protection, so re-test on real hardware.
 
 ## Security notes
 
