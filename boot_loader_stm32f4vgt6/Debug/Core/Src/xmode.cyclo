@@ -1,0 +1,5 @@
+../Core/Src/xmode.c:15:10:xmodem_crc16	4
+../Core/Src/xmode.c:34:19:xmodem_recive	8
+../Core/Src/xmode.c:81:19:xmodem_send_ack	1
+../Core/Src/xmode.c:86:19:xmodem_send_nak	1
+../Core/Src/xmode.c:93:9:xmode_flash	27
