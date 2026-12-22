@@ -1,0 +1,16 @@
+using sysbus
+mach create "stm32f4_boot"
+
+machine LoadPlatformDescription @C:/Users/Iheb/Downloads/renode_1.17.1+20261211gitfcb1318b3-portable/platforms/boards/stm32f4_discovery.repl
+
+emulation CreateServerSocketTerminal 3456 "uart4_sock" false
+connector Connect sysbus.uart4 uart4_sock
+
+sysbus LoadELF @C:/Users/Iheb/Desktop/stm_programs/boot_loader_stm32f4vgt6/Debug/boot_loader_stm32f4vgt6.elf
+
+showAnalyzer sysbus.uart4
+
+machine StartGdbServer 3333 true
+
+
+
