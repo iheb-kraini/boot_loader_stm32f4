@@ -105,15 +105,20 @@ int main(void)
 
   }
 
-  if (xmode_flash(&huart4)==0){
-	  jump_to_app();
-  }
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+	  if (xmode_flash(&huart4)==0){
+	  	  if (pinState ==0 && crypto_ed25519_check( (const uint8_t *)( HEADER_START + 4),PUBLIC_KEY, (const uint8_t *)APP_START,APP_SIZE)==0){
+
+	  	  	  jump_to_app();
+
+	  	    }
+	    }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
