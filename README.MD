@@ -1,55 +1,82 @@
-# STM32F4 Secure XMODEM Bootloader
+# STM32F4 Secure A/B Bootloader
 
-A small bootloader for the STM32F4 (VGT6) that receives firmware over UART using XMODEM and only boots applications signed with an Ed25519 key. Developed and tested in Renode, with Tera Term as the XMODEM sender.
+A bootloader for the STM32F4 (VGT6) that updates firmware over UART, runs only signed applications, and keeps the running image untouched while a new one is installed. Developed and tested in Renode, with Tera Term as the XMODEM sender.
+
+## Highlights
+
+- **Signed firmware:** every image is verified with Ed25519 before it boots, on each reset.
+- **Two application slots (A/B):** an update is always written to the inactive slot.
+- **Commit after verify:** the new slot becomes active only once its signature checks out.
+- **Versioning:** an update must declare a higher version than the installed one.
+- **Defensive jump:** the stack pointer and reset handler are checked before control is handed over.
+
+## Why two slots?
+
+With a single slot, the old firmware is erased before the new one has arrived. A dropped cable or a bad file leaves the device with nothing to run.
+
+Here the new image goes into the other slot. If the transfer or the signature check fails, no new record is written, so the previous slot is still the active one.
+
+## Flash memory map
+
+| Sector | Address | Size | Content |
+|---|---|---|---|
+| 0-1 | `0x08000000` | 32 KB | Bootloader |
+| 2 | `0x08008000` | 16 KB | Slot records, area 1 |
+| 3 | `0x0800C000` | 16 KB | Slot records, area 2 |
+| 4 | `0x08010000` | 64 KB | Unused |
+| 5-7 | `0x08020000` | 384 KB | Slot A |
+| 8-10 | `0x08080000` | 384 KB | Slot B |
+| 11 | `0x080E0000` | 128 KB | Unused |
+
+Each slot holds a header at offset `0x000` and the application at offset `0x200`.
+
+### Image header
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | Magic number (`0xA5C3F00D`) |
+| 4 | 4 | Application size |
+| 8 | 1 | Version |
+| 9 | 64 | Ed25519 signature of the application |
+
+### Slot records
+
+The bootloader needs to remember which slot is active. Flash can't be rewritten in place without erasing a whole sector, so each update appends a 12-byte record:
+
+| Field | Meaning |
+|---|---|
+| `seq` | Increases with every update; the highest one wins |
+| `slot` | 0 = A, 1 = B |
+| `commit` | Magic value, written last |
+
+A record cut short by a reset has no commit value and is ignored.
+
+## Boot and update flow
+
+```mermaid
+flowchart TD
+    R[Reset] --> F{Slot record found?}
+    F -- no --> U[Wait for XMODEM]
+    F -- yes --> P{PA2 high?}
+    P -- yes --> U
+    P -- no --> V{Header and signature valid?}
+    V -- yes --> J[Jump to application]
+    V -- no --> U
+    U --> W[Check version, write inactive slot]
+    W --> S{Signature valid?}
+    S -- no --> U
+    S -- yes --> C[Append slot record]
+    C --> J
+```
 
 ## Repository layout
 
 | Path | What it is |
 |---|---|
 | `boot_loader_stm32f4vgt6/` | The bootloader (STM32CubeIDE project) |
-| `hello_world/` | Test application, linked to run from `0x08008000` |
+| `hello_world/` | Test application |
 | `main.py` | Generates the Ed25519 key pair |
-| `sign.py` | Pads the app, signs it, and builds the final image |
-| `private.key` | Signing key. **Never commit it** (it is in `.gitignore`) |
-| `out.bin` | Example output of `sign.py`, ready to send |
-
-## Flash memory map
-
-| Range | Size | Content |
-|---|---|---|
-| `0x08000000` - `0x08007FFF` | 32 KB | Bootloader (sectors 0-1) |
-| `0x08008000` - `0x0801FF7F` | 0x17F80 | Application, padded with `0xFF` (the signed range) |
-| `0x0801FF80` - `0x0801FFFF` | 128 B | Header |
-
-Header layout (little-endian):
-
-| Offset | Size | Field |
-|---|---|---|
-| 0 | 4 | Magic number |
-| 4 | 64 | Ed25519 signature over the application range |
-| 68 | 60 | Padding (`0xFF`) |
-
-The full image is exactly `0x18000` bytes (96 KB). The header is the last 128 bytes, so it arrives last during the transfer: an interrupted transfer leaves it erased and the app is refused.
-
-These constants live in `constant.h` (bootloader) and at the top of `sign.py`. **They must match.** If the bootloader rejects a good image, check them first.
-
-## Boot flow
-
-1. Check whether flash mode was requested (button/pin).
-2. Check the header magic.
-3. Verify the signature over `APP_START` to `HEADER_START` with the public key built into the bootloader.
-4. Check the app's initial stack pointer and reset handler.
-5. Tear down peripherals, set `VTOR`, and jump.
-
-If any step fails, the bootloader stays in flash mode and waits for an XMODEM transfer.
-
-## Signing
-
-The scheme uses Ed25519 (standard, SHA-512 based) with [Monocypher](https://monocypher.org/) on the bootloader side. Copy `monocypher.c/.h` and `monocypher-ed25519.c/.h` into the bootloader and only use the `crypto_ed25519_*` functions.
-
-- The **private key** stays on the PC and signs images.
-- The **public key** is a constant array (`PUBLIC_KEY`) in the bootloader.
-- A CRC only catches line noise; the signature is what proves the image came from the key owner.
+| `sign.py` | Signs an application and builds the image to send |
 
 ## Usage
 
@@ -59,45 +86,54 @@ The scheme uses Ed25519 (standard, SHA-512 based) with [Monocypher](https://mono
 python main.py
 ```
 
-Paste the printed bytes into the `PUBLIC_KEY[32]` array in the bootloader's `constant.h`. Keep `private.key` out of git.
+Paste the public key bytes into `PUBLIC_KEY[32]` in `appHeader.h`. The private key stays on the PC and is never committed.
 
-### 2. Build the application
+### 2. Build the application for the target slot
 
-- Linker script: `FLASH` origin `0x08008000`, length `0x17F80`.
-- `system_stm32f4xx.c`: `VECT_TAB_OFFSET` = `0x8000`.
-- Post-build step to produce the `.bin`:
+The application is linked to a fixed address, so it must be built for the slot it will be written to: the one that is **not** active.
+
+| Target | `FLASH ORIGIN` | `LENGTH` |
+|---|---|---|
+| Slot A | `0x08020200` | `0x5FE00` |
+| Slot B | `0x08080200` | `0x5FE00` |
+
+If `USER_VECT_TAB_ADDRESS` is enabled in the application, its vector table offset must match too. Then create the binary:
 
 ```
-arm-none-eabi-objcopy -O binary --gap-fill 0xFF ${ProjName}.elf ${ProjName}.bin
+arm-none-eabi-objcopy -O binary app.elf app.bin
 ```
 
 ### 3. Sign
 
 ```
-python sign.py app.bin private.key out.bin
+pip install cryptography
+python sign.py app.bin private.key out.bin 1
 ```
 
-Requires `pip install cryptography`.
+The last argument is the version. Start at 1 and increase it with each update (maximum 255).
 
 ### 4. Flash
 
-With the bootloader in flash mode, in Tera Term: **File > Transfer > XMODEM > Send**, choose `out.bin`, and select **XMODEM (CRC)** or **XMODEM (1K)**, not the checksum mode.
+With the bootloader waiting, in Tera Term: **File > Transfer > XMODEM > Send**, choose `out.bin` and select **XMODEM (CRC)**.
 
-### 5. Boot
+### 5. Trying it in Renode
 
-Reset the board. The bootloader verifies the signature and jumps to the app.
+```
+sysbus.gpioPortA OnGPIO 2 true    # request flash mode
+machine Reset                     # reboot, flash contents are kept
+sysbus ReadBytes 0x08008000 24    # inspect the first two slot records
+```
 
+`machine Reset` clears the pin, so set it after the reset or inside the `reset` macro.
 
-## Security notes
+## Known limitations and next steps
 
-- Never commit `private.key`. If it ever leaks, generate a new pair and update `PUBLIC_KEY`.
-- The signature is verified at every boot, not only after a transfer.
-- The public key is only trustworthy if the bootloader can't be overwritten. On real hardware, enable write protection (WRP) on sectors 0 and 1.
+- The signature covers the application only, not the header. The version field could be edited without breaking the signature, so rollback protection is not yet secure.
+- There is no automatic fallback to the other slot if the active image fails verification.
+- Rollover between the two record areas still needs testing.
+- On real hardware, sectors 0 and 1 should be write-protected so the public key can't be replaced.
+- Planned: the bootloader reports the active slot and version, and a PC script builds, signs and sends the matching image.
 
-## Requirements
+## Built with
 
-- STM32CubeIDE
-- Renode
-- Tera Term
-- Python 3 with `cryptography`
-- Monocypher (BSD-2-Clause or CC0)
+STM32CubeIDE, Renode, Tera Term, Python (`cryptography`) and [Monocypher](https://monocypher.org/).
