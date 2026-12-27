@@ -36,6 +36,6 @@ uint16_t xmodem_crc16(xmode_packet_t packet);
 
 HAL_StatusTypeDef xmodem_recive(UART_HandleTypeDef *huart,xmode_packet_t *packet_out);
 
-uint8_t xmode_flash(UART_HandleTypeDef *huart);
+uint8_t xmode_flash(UART_HandleTypeDef *huart,uint8_t slot,uint8_t app_version);
 
 #endif /* INC_XMODE_H_ */

@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "stm32f4xx_hal.h"
+#include "appHeader.h"
 #define reciveTimout 1000
 
 
@@ -90,7 +91,7 @@ HAL_StatusTypeDef xmodem_send_nak(UART_HandleTypeDef *huart) {
 
 
 
-uint8_t xmode_flash(UART_HandleTypeDef *huart){
+uint8_t xmode_flash(UART_HandleTypeDef *huart,uint8_t slot,uint8_t app_version){
 	uint8_t current_paketNum =0;
 	xmode_packet_t packet;
 	do{
@@ -107,21 +108,24 @@ uint8_t xmode_flash(UART_HandleTypeDef *huart){
 		}
 		current_paketNum =packet.packetNum;
 
+		app_header_t *header =(app_header_t *)packet.data;
+		if (!isHeaderValid(header) || header->version <= app_version)
+			return 1U;
+		uint32_t sector = (slot ==0) ? FLASH_SECTOR_5 :FLASH_SECTOR_8 ;
+
 		FLASH_EraseInitTypeDef EraseInit ={
 				.TypeErase = FLASH_TYPEERASE_SECTORS,
-				.Sector = FLASH_SECTOR_2,
+				.Sector = sector,// or falsh sector num 8 in other slot
 				.NbSectors =3U,
 				.VoltageRange = FLASH_VOLTAGE_RANGE_3,
 		};
 		uint32_t sectorError =0;
-		HAL_FLASH_Unlock();
 		res = HAL_FLASHEx_Erase(&EraseInit, &sectorError);
-		HAL_FLASH_Lock();
 		if (res != HAL_OK)
 			return res;
 		else break;
 	} while (1);
-	uint32_t address =APP_START;
+	uint32_t address = (slot ==0)?APP_START_A: APP_START_B;
 	uint8_t error_count =0;
 	while (packet.type != EOT){
 		if (xmodem_crc16(packet)!= packet.crc){
@@ -142,9 +146,9 @@ uint8_t xmode_flash(UART_HandleTypeDef *huart){
 		for (uint32_t i = 0; i < packet.dataLen; i += 4) {
 		    uint32_t word;
 		    memcpy(&word, &packet.data[i], 4);
-		    HAL_FLASH_Unlock();
+
 		    HAL_StatusTypeDef res =HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD, address + i, word);
-			HAL_FLASH_Lock();
+
 		    if (res != HAL_OK){
 		    	i--;
 		    	if (++error_count>=10){

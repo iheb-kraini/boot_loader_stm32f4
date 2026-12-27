@@ -1,0 +1,15 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Renode STM32F4",
+      "type": "cortex-debug",
+      "request": "launch",
+      "servertype": "external",
+      "gdbTarget": "localhost:3333",
+      "executable": "C:/Users/Iheb/Desktop/iheb/wokrspace/pythone/boot_loader_stm32f4vgt6/Debug/boot_loader_stm32f4vgt6.elf",
+      "cwd": "${workspaceFolder}",
+      "runToEntryPoint": "main"
+    }
+  ]
+}

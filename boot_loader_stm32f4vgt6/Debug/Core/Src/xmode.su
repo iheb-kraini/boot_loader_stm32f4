@@ -1,5 +1,0 @@
-../Core/Src/xmode.c:15:10:xmodem_crc16	16	static
-../Core/Src/xmode.c:34:19:xmodem_recive	24	static
-../Core/Src/xmode.c:81:19:xmodem_send_ack	16	static
-../Core/Src/xmode.c:86:19:xmodem_send_nak	16	static
-../Core/Src/xmode.c:93:9:xmode_flash	2112	static

@@ -6,11 +6,18 @@ machine LoadPlatformDescription @C:/Users/Iheb/Downloads/renode_1.17.1+20261211g
 emulation CreateServerSocketTerminal 3456 "uart4_sock" false
 connector Connect sysbus.uart4 uart4_sock
 
-sysbus LoadELF @C:/Users/Iheb/Desktop/stm_programs/boot_loader_stm32f4vgt6/Debug/boot_loader_stm32f4vgt6.elf
+sysbus LoadELF @C:\Users\Iheb\Desktop\iheb\wokrspace\pythone\boot_loader_stm32f4vgt6\Debug\boot_loader_stm32f4vgt6.elf
 
 showAnalyzer sysbus.uart4
+
 
 machine StartGdbServer 3333 true
 
 
 
+macro reset
+"""
+    sysbus LoadELF @C:\Users\Iheb\Desktop\iheb\wokrspace\pythone\boot_loader_stm32f4vgt6\Debug\boot_loader_stm32f4vgt6.elf
+    sysbus.cpu VectorTableOffset 0x08000000
+"""
+runMacro $reset

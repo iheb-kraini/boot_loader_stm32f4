@@ -25,6 +25,7 @@
 #include <string.h>
 #include "xmode.h"
 #include "monocypher-ed25519.h"
+#include "appHeader.h"
 
 #define RAM_START 0x20000000U
 #define RAM_END   0x20020000U
@@ -58,7 +59,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_UART4_Init(void);
 /* USER CODE BEGIN PFP */
-void jump_to_app(void);
+void jump_to_app(uint32_t app_start);
 
 /* USER CODE END PFP */
 
@@ -98,10 +99,47 @@ int main(void)
   MX_GPIO_Init();
   MX_UART4_Init();
   /* USER CODE BEGIN 2 */
-  uint8_t pinState = HAL_GPIO_ReadPin( GPIOA, GPIO_PIN_2);
-  if (pinState ==0 && crypto_ed25519_check( (const uint8_t *)( HEADER_START + 4),PUBLIC_KEY, (const uint8_t *)APP_START,APP_SIZE)==0){
+  const slot_rec_t *slot =find_latest();
+  uint32_t app_start =APP_START_A;
+  if (slot == NULL){
+	  HAL_UART_Transmit(&huart4, (uint8_t *)"no app yet", 10, 100);
+	  // no slot so clear the sectors then jump to flash
 
-	  jump_to_app();
+		FLASH_EraseInitTypeDef EraseInit ={
+				.TypeErase = FLASH_TYPEERASE_SECTORS,
+				.Sector = FLASH_SECTOR_2,
+				.NbSectors =2U,
+				.VoltageRange = FLASH_VOLTAGE_RANGE_3,
+		};
+		uint32_t sectorError =0;
+		HAL_FLASH_Unlock();
+		HAL_StatusTypeDef res = HAL_FLASHEx_Erase(&EraseInit, &sectorError);
+		HAL_FLASH_Lock();
+		if (res != HAL_OK)
+			return 1;
+	  goto flash_loop;
+  }
+  else if (slot->slot ==0){
+	  app_start = APP_START_A;
+	  HAL_UART_Transmit(&huart4, (uint8_t *)"A is used", 9, 100);
+  }else {
+	  app_start = APP_START_B;
+	  HAL_UART_Transmit(&huart4, (uint8_t *)"B is used", 9, 100);
+  }
+  uint8_t pinState = HAL_GPIO_ReadPin( GPIOA, GPIO_PIN_2);
+  app_header_t header = {0};
+  memcpy(&header,(uint32_t *)app_start,sizeof(app_header_t));
+  if (pinState ==0){
+	  if (isHeaderValid(&header) &&
+		  	  	  crypto_ed25519_check( (const uint8_t *)&header.signature,PUBLIC_KEY,
+				  (const uint8_t *)app_start+0x200,header.size)==0){
+
+	  jump_to_app(app_start+0x200);
+
+  }
+	  else {
+		  //recover test the other slot maybe ?
+	  }
 
   }
 
@@ -110,15 +148,76 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+  flash_loop:
+  slot_rec_t new_slot ={0};
+  uint8_t app_version =0;
+  if (slot== NULL){
+	   new_slot = (slot_rec_t){0,0,SLOT_COMMIT_MAGIC};
+  }
+  else {
+	  memcpy(&new_slot, slot, sizeof(new_slot));
+	  new_slot.seq++;
+	  new_slot.slot = slot->slot +1 %2;
+	  uint32_t old_app_start = (slot->slot ==0)? APP_START_A:APP_START_B;
+	  memcpy(&app_version, (const void *)(old_app_start + 8U),sizeof(app_version));
+  }
+
+  app_start = (new_slot.slot ==0)? APP_START_A:APP_START_B;
   while (1)
   {
-	  if (xmode_flash(&huart4)==0){
-	  	  if (pinState ==0 && crypto_ed25519_check( (const uint8_t *)( HEADER_START + 4),PUBLIC_KEY, (const uint8_t *)APP_START,APP_SIZE)==0){
+	  HAL_FLASH_Unlock();
+	  if (xmode_flash(&huart4,new_slot.slot,app_version)==0){
+		  memcpy(&header,(uint32_t *)app_start,sizeof(app_header_t));
+		  if (isHeaderValid(&header) &&
+				  	  	  crypto_ed25519_check( (const uint8_t *)&header.signature,PUBLIC_KEY,
+						  (const uint8_t *)app_start+0x200,header.size)==0){
+			  // save slot before jump to the app & check if any slot sector need erase
+			  uint32_t new_slot_add = (uint32_t) (slot +1);
+			  if (slot == NULL)
+				  new_slot_add = SLOT_SECTOR_1_ADD;
+			  if (new_slot_add + sizeof(slot_rec_t) > SLOT_SECTOR_2_ADD- sizeof(slot_rec_t))
+				  new_slot_add = SLOT_SECTOR_2_ADD;
+			  if ((uint32_t) slot <SLOT_SECTOR_2_ADD && new_slot_add>=SLOT_SECTOR_2_ADD){
+				  //ERASE SLOT SECTOR 2 BEFORE WRITING THERE FOR THE FIRST TIME
+				  FLASH_EraseInitTypeDef EraseInit ={
+				  				.TypeErase = FLASH_TYPEERASE_SECTORS,
+				  				.Sector = FLASH_SECTOR_3,// or falsh sector num 8 in other slot
+				  				.NbSectors =1U,
+				  				.VoltageRange = FLASH_VOLTAGE_RANGE_3,
+				};
+				uint32_t sectorError =0;
 
-	  	  	  jump_to_app();
+				HAL_StatusTypeDef res = HAL_FLASHEx_Erase(&EraseInit, &sectorError);
 
-	  	    }
+				if (res != HAL_OK)
+					return res;
+
+
+			  }
+			  if (new_slot_add> (SLOT_SECTOR_2_ADD +SECTOR_SIZE - sizeof(slot_rec_t)) ){
+				  //erase slot 1 and set new slot add to start of sector 1
+				  FLASH_EraseInitTypeDef EraseInit ={
+				 				  				.TypeErase = FLASH_TYPEERASE_SECTORS,
+				 				  				.Sector = FLASH_SECTOR_2,// or falsh sector num 8 in other slot
+				 				  				.NbSectors =1U,
+				 				  				.VoltageRange = FLASH_VOLTAGE_RANGE_3,
+				};
+				uint32_t sectorError =0;
+
+				HAL_StatusTypeDef res = HAL_FLASHEx_Erase(&EraseInit, &sectorError);
+
+				if (res != HAL_OK)
+					return res;
+			  }
+			  if (saveSlot(&new_slot, new_slot_add) ==0){
+				  HAL_FLASH_Lock();
+				  jump_to_app(app_start+0x200);
+
+			  }
+
+		  }
 	    }
+	  HAL_FLASH_Lock();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -228,13 +327,13 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
-void jump_to_app(void)
+void jump_to_app(uint32_t app_start)
 {
-    uint32_t sp    = *(volatile uint32_t *)APP_START;
-    uint32_t reset = *(volatile uint32_t *)(APP_START + 4U);
+    uint32_t sp    = *(volatile uint32_t *)app_start;
+    uint32_t reset = *(volatile uint32_t *)(app_start + 4U);
 
     if (sp < RAM_START || sp > RAM_END)            return;
-    if (reset < APP_START || reset >= HEADER_START) return;
+    if (reset < app_start || reset >= app_start + MAX_APP_SIZE) return;
 
     HAL_FLASH_Lock();
     HAL_UART_DeInit(&huart4);
@@ -250,7 +349,7 @@ void jump_to_app(void)
         NVIC->ICPR[i] = 0xFFFFFFFFU;
     }
 
-    SCB->VTOR = APP_START;
+    SCB->VTOR = app_start;
     __DSB();
     __ISB();
 
